@@ -1,0 +1,19 @@
+{
+  "name": "blobber",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Find your way around remote file stores: a catalog of notes, a generated table of contents, guarded copies",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.2",
+    "typescript": "^7.0.2"
+  },
+  "bin": {
+    "blobber": "bin/blobber"
+  }
+}

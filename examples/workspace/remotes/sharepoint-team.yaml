@@ -1,0 +1,36 @@
+# One SharePoint document library: the remote, the collections copied from it, notes about its folders.
+# Nothing here is a secret: the sign-in token stays in each person's own rclone config.
+remotes:
+  docs:
+    backend: sharepoint          # rclone's onedrive backend, plus browser links
+    account: contoso             # the rclone remote holding your sign-in; blobber remote setup creates it
+                                 # once, and every SharePoint remote on the same account shares it
+    writable: false              # only push writes, and only to a writable remote
+    description: Team documents
+    sharepoint:
+      tenant: 00000000-0000-0000-0000-000000000000
+      drive: b!AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+      web: https://contoso.sharepoint.com/sites/Team/Shared Documents
+
+collections:
+  requirements:
+    remote: docs
+    root: Requirements           # a folder in the remote
+    sync: pull                   # pull (default), push, push-then-pull, none
+    # local: elsewhere/requirements   # default: <local>/<collection name>
+  archive:
+    remote: docs
+    root: Archive
+    sync: none                   # named, not copied
+
+# Notes are keyed by remote path; a collection path (requirements:Mobile) works too and is stored as docs:...
+notes:
+  - path: "docs:"
+    note: The team's document library. New material goes where the folder notes below say.
+  - path: "requirements:"   # quoted: a value ending in ":" is a key to YAML
+    note: "One folder per feature. A changed spec gets a new dated file, not an overwrite."
+    owner: Product team
+    tags: [requirements]
+  - path: docs:Archive/2024
+    note: Frozen. Read, don't add.
+    collapse: true               # the TOC shows one line instead of the subtree

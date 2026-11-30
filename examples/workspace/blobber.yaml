@@ -1,0 +1,13 @@
+# The blobber.yaml blobber finds by walking up from where you run it, e.g. at the top of a workspace that holds
+# several checkouts. Project settings live here; remotes, collections and notes are imported, so each can be
+# versioned where it belongs (one file per SharePoint site, one for a bucket, ...).
+import:
+  - remotes/                     # every *.yaml in it, by name
+  # - ../team-project/blobber/   # or files from a shared project repo
+default: docs                    # the remote or collection a bare path means
+local: data/blobber/local        # base for collection copies
+state: data/blobber              # listings, single-file copies, the log; keep it out of git
+toc:
+  out: docs/toc.md               # what toc build writes
+  depth: 4                       # folder levels in the tree
+  noteDepth: 2                   # toc check lists folders without a note down to this level

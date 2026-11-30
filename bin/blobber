@@ -1,0 +1,5 @@
+#!/usr/bin/env bun
+// blobber: the command; see src/main.ts.
+import { main } from "../src/main.ts";
+
+process.exit(await main(process.argv.slice(2)));
