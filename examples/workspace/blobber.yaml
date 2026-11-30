@@ -5,8 +5,8 @@ import:
   - remotes/                     # every *.yaml in it, by name
   # - ../team-project/blobber/   # or files from a shared project repo
 default: docs                    # the remote or collection a bare path means
-local: data/blobber/local        # base for collection copies
-state: data/blobber              # listings, single-file copies, the log; keep it out of git
+local: data/external            # copies mirror their remote: <local>/<remote>/<path as on the remote>
+state: data/blobber              # listings and the log; keep it out of git
 toc:
   out: docs/toc.md               # what toc build writes
   depth: 4                       # folder levels in the tree

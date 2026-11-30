@@ -17,7 +17,7 @@ collections:
     remote: docs
     root: Requirements           # a folder in the remote
     sync: pull                   # pull (default), push, push-then-pull, none
-    # local: elsewhere/requirements   # default: <local>/<collection name>
+    # local: elsewhere/requirements   # only for a copy outside the mirror; default <local>/docs/Requirements
   archive:
     remote: docs
     root: Archive

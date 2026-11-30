@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 /** Raised for a problem the user has to fix; main prints the message and exits with the code. */
 export class UserError extends Error {
@@ -37,6 +37,11 @@ export interface Remote {
   root: string;
   /** Whether push may write to it. Everything else blobber does only reads from a remote. */
   writable: boolean;
+  /**
+   * Where this remote's files are copied on this computer, absolute: paths below it are the remote's paths, so
+   * where a copy came from can be read off its path. Default `<local>/<remote name>`.
+   */
+  local: string;
   description?: string;
   sharepoint?: SharePointSettings;
   /** The config file that defined it. */
@@ -51,8 +56,12 @@ export interface Collection {
   remote: Remote;
   /** The folder in the remote, relative to the remote's root. */
   root: string;
-  /** Where the copy lives on this computer, absolute; undefined when the collection is not copied. */
+  /**
+   * Where the copy lives on this computer, absolute; undefined when the collection is not copied. By default the
+   * collection's place in its remote's mirror (`<remote local>/<root>`); `outside` when the config put it elsewhere.
+   */
   local?: string;
+  outside: boolean;
   sync: Sync;
   description?: string;
   source: string;
@@ -92,7 +101,7 @@ export interface Config {
   defaultName?: string;
   /** The base directory for collection copies, absolute. */
   local: string;
-  /** Where listings, single-file copies and the log go, absolute. Keep it out of git. */
+  /** Where listings and the log go, absolute. Keep it out of git. */
   state: string;
   toc: TocSettings;
 }
@@ -179,6 +188,8 @@ export function loadConfig(from: string = process.cwd()): Config {
         // Only the trailing slash goes: some backends (local, sftp) need an absolute root.
         root: String(r.root ?? "").replace(/\/+$/, ""),
         writable: r.writable === true,
+        // Explicit paths are relative to the project; the default is the remote's name under the local base.
+        local: r.local ? resolve(project, String(r.local)) : join(local, name),
         description: r.description,
         sharepoint: r.sharepoint,
         source: file,
@@ -192,9 +203,12 @@ export function loadConfig(from: string = process.cwd()): Config {
       if (!remote) throw new UserError(`${file}: collection ${name}: no remote "${c.remote}"`);
       const sync = (c.sync ?? (c.local === false ? "none" : "pull")) as Sync;
       if (!["pull", "push", "push-then-pull", "none"].includes(sync)) throw new UserError(`${file}: collection ${name}: unknown sync "${sync}"`);
-      // `local:` false keeps no copy; a relative path is under the project's local base; absent means <local>/<name>.
-      const copy = c.local === false || sync === "none" ? undefined : isAbsolute(String(c.local ?? "")) ? String(c.local) : resolve(local, c.local ?? name);
-      collections.set(name, { name, remote, root: trimSlashes(String(c.root ?? "")), local: copy, sync, description: c.description, source: file });
+      // No `local:` puts the copy in the remote's mirror at the collection's root; a path (relative to the project)
+      // puts it elsewhere, for a copy that predates blobber; `local: false` or `sync: none` keeps no copy.
+      const root = trimSlashes(String(c.root ?? ""));
+      const outside = typeof c.local === "string";
+      const copy = c.local === false || sync === "none" ? undefined : outside ? resolve(project, String(c.local)) : join(remote.local, root);
+      collections.set(name, { name, remote, root, local: copy, outside, sync, description: c.description, source: file });
     }
   }
 
@@ -299,22 +313,37 @@ function quoteParam(value: string): string {
   return /[,:'"]/.test(value) ? `'${value.replace(/'/g, "''")}'` : value;
 }
 
-/** The collection with a local copy whose root holds this location, deepest first. */
-export function copyingCollection(config: Config, loc: Loc): Collection | undefined {
+/** The collection whose copy is kept outside the mirror and holds this location, deepest first. */
+export function outsideCollection(config: Config, loc: Loc): Collection | undefined {
   const candidates = [...config.collections.values()].filter(
-    (c) => c.local && c.remote === loc.remote && (c.root === "" || loc.path === c.root || loc.path.startsWith(`${c.root}/`)),
+    (c) => c.outside && c.local && c.remote === loc.remote && (c.root === "" || loc.path === c.root || loc.path.startsWith(`${c.root}/`)),
   );
   return candidates.sort((a, b) => b.root.length - a.root.length)[0];
 }
 
-/** Where a location's copy is on this computer, if a collection copies it. */
-export function localPath(config: Config, loc: Loc): string | undefined {
-  const c = loc.collection?.local ? loc.collection : copyingCollection(config, loc);
-  if (!c?.local) return undefined;
-  return join(c.local, trimSlashes(loc.path.slice(c.root.length)));
+/** Where a location's copy is, or would be, on this computer: its place in the remote's mirror, unless a collection keeps it elsewhere. */
+export function localPath(config: Config, loc: Loc): string {
+  const c = outsideCollection(config, loc);
+  if (c?.local) return join(c.local, trimSlashes(loc.path.slice(c.root.length)));
+  return join(loc.remote.local, loc.path);
 }
 
 export function shortPath(path: string): string {
   const rel = relative(process.cwd(), path);
   return rel.startsWith("../../..") ? path : rel || ".";
+}
+
+/**
+ * The remote whose library an account's rclone remote is created with. rclone saves one library in the account, and
+ * tools other than blobber that use the account's name directly (`account:path`) reach that library, so it must be
+ * the one people mean by that name: the remote named like the account, else the default remote, else the first.
+ */
+export function accountHome(config: Config, account: string): Remote | undefined {
+  const sharing = [...config.remotes.values()].filter((r) => r.account === account && r.sharepoint);
+  const named = sharing.find((r) => r.name === account);
+  if (named) return named;
+  const d = config.defaultName;
+  const fallback = d ? (config.remotes.get(d) ?? config.collections.get(d)?.remote) : undefined;
+  if (fallback && sharing.includes(fallback)) return fallback;
+  return sharing[0];
 }

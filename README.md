@@ -42,8 +42,8 @@ blobber reads the nearest `blobber.yaml` at or above the directory you run it in
 `blobber config` shows which file was found and what each imported file defines. See
 [examples/workspace](examples/workspace).
 
-- **`blobber.yaml`** holds the project settings: `default`, `local` (the base directory for collection copies),
-  `state` (listings, single-file copies, the log) and `toc`. It can also hold anything an imported file can.
+- **`blobber.yaml`** holds the project settings: `default`, `local` (the base directory for copies), `state`
+  (listings and the log) and `toc`. It can also hold anything an imported file can.
 - **`import:`** takes a file or a directory (every `*.yaml` in it, by name), or a list of them, relative to the
   importing file. Imported files may import further. So the SharePoint remotes can be versioned in one file, a
   bucket in another, and a workspace-level `blobber.yaml` can import them from a shared project repository.
@@ -51,9 +51,19 @@ blobber reads the nearest `blobber.yaml` at or above the directory you run it in
   the sign-in), an optional `root` inside it, `writable` (default false) and, for SharePoint, `tenant`, `drive`
   (the document library's id) and `web` (its URL).
 - **`collections:`** a named folder in a remote: `remote`, `root`, `sync` (`pull` by default, `push`,
-  `push-then-pull`, `none`) and `local` (default `<local>/<name>`; `false` for no copy).
+  `push-then-pull`, `none`) and `local` (only for a copy kept outside the mirror, see below; `false` for none).
 - **`notes:`** `{path, note, owner?, tags?, collapse?}`, a flat list so a moved folder is a one-line change.
   `collapse: true` shows one line in the TOC instead of the subtree.
+
+### Local copies mirror the remote
+
+Everything blobber copies to this computer lands in its remote's **mirror**, `<local>/<remote>/<path as on the
+remote>`: `blobber get docs:Requirements/Mobile/spec.docx` puts it in `<local>/docs/Requirements/Mobile/spec.docx`,
+and a collection with root `Requirements` is copied to `<local>/docs/Requirements`. Where a copy came from can be
+read off its path, collections that overlap share their files, and renaming a collection moves nothing. A remote
+can set its own `local:` (relative to the project) when it belongs elsewhere, and a collection can set one for a
+copy that predates blobber. blobber writes only inside these directories, so a `local:` base can sit beside other
+material that blobber does not manage.
 
 A name defined in two files is an error naming both. Remotes and collections share one namespace, so a location
 is `<remote>:<path>` or `<collection>:<path>`; a bare path is in the default. Notes are stored under the remote
@@ -68,7 +78,9 @@ document library on each call by overriding the account's library
 (`account,drive_id=…,drive_type=documentLibrary:path`), so **one sign-in reaches every library** the person can
 open, and adding a library is a few lines of config, not another sign-in.
 
-`blobber remote setup` creates each account that isn't there yet, once. rclone opens a browser and **you sign in
+`blobber remote setup` creates each account that isn't there yet, once. rclone still saves one library in the
+account, and a script that uses the account's name directly (`account:path`) reaches that one, so setup saves the
+library of the remote named like the account, else the default remote's, else the first. rclone opens a browser and **you sign in
 with your own account**; nobody copies anyone's config.
 
 To keep the token encrypted at rest, encrypt `rclone.conf` (`rclone config`, then `s` for "set configuration

@@ -66,6 +66,10 @@ beforeAll(() => {
       "    remote: files",
       "    root: Archive",
       "    sync: none",
+      "  old:",
+      "    remote: files",
+      "    root: Archive/2024",
+      "    local: legacy/old-copy",
       "",
     ].join("\n"),
   );
@@ -97,7 +101,7 @@ describe("configuration", () => {
     const r = await run(["config"]);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain(`project: ${ws}`);
-    expect(r.stdout).toMatch(/imports .*10-files\.yaml: remotes files, nowhere; collections req, archive/);
+    expect(r.stdout).toMatch(/imports .*10-files\.yaml: remotes files, nowhere; collections req, archive, old/);
     expect(r.stdout).toMatch(/imports .*20-notes\.yaml: 4 notes/);
   });
 
@@ -211,21 +215,21 @@ describe("collections", () => {
   test("pull --dry-run copies nothing", async () => {
     const r = await run(["collection", "pull", "req", "--dry-run"]);
     expect(r.code).toBe(0);
-    expect(existsSync(join(ws, "data/local/req/Mobile/spec.docx"))).toBe(false);
+    expect(existsSync(join(ws, "data/local/files/Requirements/Mobile/spec.docx"))).toBe(false);
   });
 
   test("pull, then status is clean", async () => {
     expect((await run(["collection", "pull", "req"])).code).toBe(0);
-    expect(readFileSync(join(ws, "data/local/req/Mobile/spec.docx"), "utf8")).toBe("mobile spec v1");
+    expect(readFileSync(join(ws, "data/local/files/Requirements/Mobile/spec.docx"), "utf8")).toBe("mobile spec v1");
     const r = await run(["collection", "status", "req"]);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("req: 3 same, 0 only on the remote, 0 only local, 0 changed");
   });
 
   test("status sees a changed, a missing and a local-only file", async () => {
-    appendFileSync(join(ws, "data/local/req/Mobile/feedback.xlsx"), " edited");
-    unlinkSync(join(ws, "data/local/req/Map/map-spec.docx"));
-    write(join(ws, "data/local/req/notes-of-mine.txt"), "mine");
+    appendFileSync(join(ws, "data/local/files/Requirements/Mobile/feedback.xlsx"), " edited");
+    unlinkSync(join(ws, "data/local/files/Requirements/Map/map-spec.docx"));
+    write(join(ws, "data/local/files/Requirements/notes-of-mine.txt"), "mine");
     const r = await run(["collection", "status", "req"]);
     expect(r.code).toBe(1);
     expect(r.stdout).toContain("1 same, 1 only on the remote, 1 only local, 1 changed");
@@ -233,8 +237,8 @@ describe("collections", () => {
 
   test("pull restores the missing file and never deletes the local-only one", async () => {
     expect((await run(["collection", "pull", "req"])).code).toBe(0);
-    expect(existsSync(join(ws, "data/local/req/Map/map-spec.docx"))).toBe(true);
-    expect(existsSync(join(ws, "data/local/req/notes-of-mine.txt"))).toBe(true);
+    expect(existsSync(join(ws, "data/local/files/Requirements/Map/map-spec.docx"))).toBe(true);
+    expect(existsSync(join(ws, "data/local/files/Requirements/notes-of-mine.txt"))).toBe(true);
   });
 
   test("ls --local and find see both sides", async () => {
@@ -257,6 +261,16 @@ describe("collections", () => {
     expect(mobile.stdout).not.toContain("Mobile/spec.docx");
   });
 
+  test("a collection kept outside the mirror is pulled there, and ls --local and get follow it", async () => {
+    expect((await run(["collection", "pull", "old"])).code).toBe(0);
+    expect(readFileSync(join(ws, "legacy/old-copy/old.txt"), "utf8")).toBe("old");
+    expect(existsSync(join(ws, "data/local/files/Archive"))).toBe(false);
+    const ls = await run(["ls", "--local", "files:Archive/2024"]);
+    expect(ls.stdout).toContain("legacy/old-copy");
+    const list = await run(["collection", "list"]);
+    expect(list.stdout).toContain("(outside the mirror)");
+  });
+
   test("a collection with sync: none cannot be pulled", async () => {
     const r = await run(["collection", "pull", "archive"]);
     expect(r.code).toBe(1);
@@ -269,13 +283,13 @@ describe("get", () => {
     write(join(store, "Requirements/Map/new.docx"), "new");
     const r = await run(["get", "req:Map/new.docx"]);
     expect(r.code).toBe(0);
-    expect(readFileSync(join(ws, "data/local/req/Map/new.docx"), "utf8")).toBe("new");
+    expect(readFileSync(join(ws, "data/local/files/Requirements/Map/new.docx"), "utf8")).toBe("new");
   });
 
-  test("a file outside any copy lands under the state directory", async () => {
+  test("a file outside any collection lands in the remote's mirror too", async () => {
     const r = await run(["get", "files:readme.txt"]);
     expect(r.code).toBe(0);
-    expect(readFileSync(join(ws, "data/state/get/files/readme.txt"), "utf8")).toBe("top-level file");
+    expect(readFileSync(join(ws, "data/local/files/readme.txt"), "utf8")).toBe("top-level file");
   });
 
   test("a folder, with --to", async () => {

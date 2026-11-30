@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  accountHome,
   type Collection,
   type Config,
   formatLoc,
@@ -178,8 +179,10 @@ async function find(config: Config, words: string[]): Promise<number> {
   };
 
   const ages: string[] = [];
+  const listed = new Set<string>();
   for (const r of config.remotes.values()) {
     const snapshot = readSnapshot(config, r.name);
+    if (snapshot) listed.add(r.name);
     if (!snapshot) {
       ages.push(`${r.name}: no saved listing, run blobber toc build`);
       continue;
@@ -191,11 +194,13 @@ async function find(config: Config, words: string[]): Promise<number> {
       else addWithFolders(r, f.path);
     }
   }
+  // What is on this computer: each remote's mirror, and the collections kept outside it.
+  for (const r of config.remotes.values()) {
+    for (const f of listLocal(r.local)) addWithFolders(r, f.path, (p) => join(r.local, p));
+  }
   for (const c of config.collections.values()) {
-    if (!c.local || !existsSync(c.local)) continue;
-    for (const f of listLocal(c.local)) {
-      addWithFolders(c.remote, joinPath(c.root, f.path), (p) => join(c.local!, p.slice(c.root.length)));
-    }
+    if (!c.outside || !c.local) continue;
+    for (const f of listLocal(c.local)) addWithFolders(c.remote, joinPath(c.root, f.path), (p) => join(c.local!, p.slice(c.root.length)));
   }
 
   const matched = [...hits.entries()].filter(([key, h]) => !shown.has(key) && matches(h.path));
@@ -210,7 +215,8 @@ async function find(config: Config, words: string[]): Promise<number> {
     .sort(([a], [b]) => a.localeCompare(b, "hu"));
 
   for (const [key, h] of shallow.slice(0, 50)) {
-    const where = h.onRemote && h.local ? "remote+local" : h.onRemote ? "remote" : "local only";
+    // "local only" is a claim about the remote, so it needs a listing of it; without one, just "local".
+    const where = h.onRemote && h.local ? "remote+local" : h.onRemote ? "remote" : listed.has(h.remote.name) ? "local only" : "local";
     console.log(`${key}${h.isDir ? "/" : ""}  [${where}]${linkLine({ remote: h.remote, path: h.path }, !h.isDir)}${h.local ? `\n    local: ${shortPath(h.local)}` : ""}`);
     found += 1;
   }
@@ -229,8 +235,7 @@ async function ls(config: Config, arg: string | undefined, depth: number): Promi
 function lsLocal(config: Config, arg: string | undefined, depth: number): number {
   const loc = parseLoc(config, arg);
   const dir = localPath(config, loc);
-  if (!dir) throw new UserError(`blobber: no collection copies ${formatLoc(loc)} to this computer; blobber collection list shows what is copied`);
-  if (!existsSync(dir)) throw new UserError(`blobber: ${shortPath(dir)} does not exist yet; blobber collection pull fetches it`);
+  if (!existsSync(dir)) throw new UserError(`blobber: nothing of ${formatLoc(loc)} on this computer yet (${shortPath(dir)}); blobber get or collection pull fetches it`);
   printTree(`${formatLoc(loc)} (local: ${shortPath(dir)})`, folderTree(listLocal(dir)), depth);
   return 0;
 }
@@ -251,7 +256,7 @@ function printLevel(folder: Folder, depth: number, indent: string) {
   }
 }
 
-/** Copies to the location's place in a collection copy when there is one, else under <state>/get. */
+/** Copies to the location's place in its remote's mirror (or in a collection kept outside it), unless --to says otherwise. */
 async function get(config: Config, arg: string | undefined, to: string | undefined): Promise<number> {
   if (!arg) throw new UserError("blobber: get needs a location", 2);
   const loc = parseLoc(config, arg);
@@ -260,7 +265,7 @@ async function get(config: Config, arg: string | undefined, to: string | undefin
   const isDir = (await list(rcloneTarget({ remote: loc.remote, path: parentPath }), 1)).some((e) => e.path === name && e.isDir);
   const target = to
     ? join(to.startsWith("/") ? to : join(process.cwd(), to), name)
-    : (localPath(config, loc) ?? join(config.state, "get", loc.remote.name, loc.path));
+    : localPath(config, loc);
   mkdirSync(isDir ? target : dirname(target), { recursive: true });
   const result = await rclone(["copy", rcloneTarget(loc), isDir ? target : dirname(target)]);
   if (result.code !== 0) throw new UserError(`blobber: rclone could not copy ${formatLoc(loc)}\n${lastLines(result.stderr)}`);
@@ -296,7 +301,7 @@ async function remote(config: Config, args: string[]): Promise<number> {
       return 0;
     }
     case "setup":
-      return setup(pick(name));
+      return setup(config, pick(name));
     case "check": {
       let failed = 0;
       for (const r of pick(name)) {
@@ -316,7 +321,7 @@ async function remote(config: Config, args: string[]): Promise<number> {
  * Sets up each account the given remotes use, once: an rclone onedrive remote for the tenant. rclone opens the
  * browser and the person signs in with their own account. Remotes sharing an account need no setup of their own.
  */
-async function setup(targets: Remote[]): Promise<number> {
+async function setup(config: Config, targets: Remote[]): Promise<number> {
   const known = await remotes();
   const done = new Set<string>();
   for (const r of targets) {
@@ -330,9 +335,12 @@ async function setup(targets: Remote[]): Promise<number> {
       console.log(`${r.name}: blobber sets up only SharePoint accounts; create rclone remote ${r.account} with rclone config`);
       continue;
     }
-    console.log(`${r.name}: setting up account ${r.account}; sign in with your own account when the browser opens`);
+    // rclone keeps one library in the account; blobber overrides it on every call, but `account:path` used directly
+    // by another script reaches this one, so it must be the library people mean by the account's name.
+    const home = accountHome(config, r.account) ?? r;
+    console.log(`${r.name}: setting up account ${r.account} (its own library: ${home.name}); sign in with your own account when the browser opens`);
     const result = await rclone(
-      ["config", "create", r.account, "onedrive", `tenant=${r.sharepoint.tenant}`, `drive_id=${r.sharepoint.drive}`, "drive_type=documentLibrary"],
+      ["config", "create", r.account, "onedrive", `tenant=${home.sharepoint!.tenant}`, `drive_id=${home.sharepoint!.drive}`, "drive_type=documentLibrary"],
       { inherit: true },
     );
     if (result.code !== 0) throw new UserError(`blobber: rclone config create failed for ${r.account}`);
@@ -355,7 +363,7 @@ async function collection(config: Config, args: string[], flags: Record<string, 
   switch (sub) {
     case "list":
       for (const c of config.collections.values()) {
-        const copy = c.local ? `${shortPath(c.local)}${existsSync(c.local) ? "" : " (not pulled yet)"}` : "no local copy";
+        const copy = c.local ? `${shortPath(c.local)}${c.outside ? " (outside the mirror)" : ""}${existsSync(c.local) ? "" : " (not pulled yet)"}` : "no local copy";
         console.log(`${c.name}  ${c.remote.name}:${c.root}  [${c.sync}]\n    local: ${copy}${c.description ? `\n    ${c.description}` : ""}`);
       }
       return 0;
@@ -383,7 +391,11 @@ async function collection(config: Config, args: string[], flags: Record<string, 
     }
     case "pull": {
       const dry = flags["dry-run"] !== undefined;
-      for (const c of pick(name)) {
+      // Without a name only plain pull collections: one that is also pushed from here may hold local work not yet
+      // published, which a pull would overwrite. Those are pulled by name, deliberately.
+      const targets = name ? pick(name) : pick(undefined).filter((c) => c.sync === "pull");
+      for (const c of pick(undefined).filter((c) => !name && c.sync !== "pull")) console.log(`${c.name}: sync is ${c.sync}; pull it by name`);
+      for (const c of targets) {
         if (c.sync === "push") {
           console.log(`${c.name}: sync is push; nothing to pull`);
           continue;
